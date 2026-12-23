@@ -1,0 +1,36 @@
+name: TaskForge CI
+on: [push, pull_request]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: taskforge_test
+          POSTGRES_USER: taskforge
+          POSTGRES_PASSWORD: taskforge
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U taskforge" --health-interval 3s
+          --health-timeout 2s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    env:
+      DATABASE_URL: postgresql://taskforge:taskforge@localhost:5432/taskforge_test
+      REDIS_URL: redis://localhost:6379/15
+      TASKFORGE_INTEGRATION: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: python -m pip install -r requirements.txt
+      - run: pytest -q
+      - run: node --check taskforge/static/app.js
+      - run: python -m compileall -q taskforge
+      - run: docker compose config --quiet

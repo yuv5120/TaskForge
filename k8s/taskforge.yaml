@@ -1,0 +1,102 @@
+# Requires external PostgreSQL and Redis 7+, plus KEDA installed in the cluster.
+# Create Secret taskforge-connections with DATABASE_URL, REDIS_URL, and REDIS_ADDRESS (host:port) before applying.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: taskforge-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: taskforge-api}
+  template:
+    metadata:
+      labels: {app: taskforge-api}
+    spec:
+      containers:
+        - name: api
+          image: ghcr.io/your-org/taskforge:latest
+          ports: [{containerPort: 8000}]
+          envFrom: [{secretRef: {name: taskforge-connections}}]
+          readinessProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 15
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: taskforge-api
+spec:
+  selector: {app: taskforge-api}
+  ports: [{port: 8000, targetPort: 8000}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: taskforge-scheduler
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: taskforge-scheduler}
+  template:
+    metadata:
+      labels: {app: taskforge-scheduler}
+    spec:
+      containers:
+        - name: scheduler
+          image: ghcr.io/your-org/taskforge:latest
+          command: ["python", "-m", "taskforge.scheduler"]
+          envFrom: [{secretRef: {name: taskforge-connections}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: taskforge-worker
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: taskforge-worker}
+  template:
+    metadata:
+      labels: {app: taskforge-worker}
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: worker
+          image: ghcr.io/your-org/taskforge:latest
+          command: ["python", "-m", "taskforge.worker"]
+          envFrom: [{secretRef: {name: taskforge-connections}}]
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: taskforge-worker-scaler
+spec:
+  scaleTargetRef: {name: taskforge-worker}
+  minReplicaCount: 1
+  maxReplicaCount: 20
+  pollingInterval: 15
+  triggers:
+    - type: redis-streams
+      metadata:
+        addressFromEnv: REDIS_ADDRESS
+        stream: taskforge:queue:high
+        consumerGroup: taskforge-workers
+        lagCount: "10"
+        activationLagCount: "1"
+    - type: redis-streams
+      metadata:
+        addressFromEnv: REDIS_ADDRESS
+        stream: taskforge:queue:normal
+        consumerGroup: taskforge-workers
+        lagCount: "10"
+        activationLagCount: "1"
+    - type: redis-streams
+      metadata:
+        addressFromEnv: REDIS_ADDRESS
+        stream: taskforge:queue:low
+        consumerGroup: taskforge-workers
+        lagCount: "10"
+        activationLagCount: "1"

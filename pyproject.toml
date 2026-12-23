@@ -1,0 +1,9 @@
+[project]
+name = "taskforge"
+version = "0.2.0"
+description = "Distributed job queue and task scheduler"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
